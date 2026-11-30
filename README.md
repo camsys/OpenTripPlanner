@@ -5,7 +5,7 @@ Everything from **"Upstream README"** down is the original upstream text and has
 this fork.
 
 System context (how OTP fits with the UI, deployer, hub and TDS): see
-[`mndot-otp-v2-docker/ARCHITECTURE.md`](https://github.com/camsys/mndot-otp-v2-docker/blob/main/ARCHITECTURE.md).
+[`mndot-otp-v2-docker/ARCHITECTURE.md`](https://github.com/camsys/mndot-otp-v2-docker/blob/main/ARCHITECTURE.md) (CamSys internal).
 Fork-specific notes are at the top of [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Branch strategy
@@ -16,16 +16,13 @@ Fork-specific notes are at the top of [ARCHITECTURE.md](ARCHITECTURE.md).
 |---|---|---|
 | Development | branch **`v2/dev`** | All work and PRs target `v2/dev`. |
 | Releases | tags `otp-<version>-cs`, published to `repo.camsys-apps.com` | Cut by hand from `v2/dev` with `mvn release:prepare release:perform`. There's no Jenkins release job. |
-| dev env | the `otp.version` pinned on `mndot-otp-v2-docker` **`main`** (normally a `-SNAPSHOT` of `v2/dev`) | |
-| QA / prod env | the `otp.version` pinned on `mndot-otp-v2-docker` **`qa`** / **`prod`** (a release) | |
-| Not used | `v2/master`, `v2/release`, `dev-2.x`, `mta-*`, and others | Older or other-client lines. Don't base MnDOT work on them. |
+| Environments | the `otp.version` pinned in `mndot-otp-v2-docker` (CamSys internal) | dev normally runs a `-SNAPSHOT` of `v2/dev`; QA and prod run releases. See that repo's README. |
+| Not used | `v2/master`, `v2/release`, `dev-2.x` and other older lines | Don't base MnDOT work on them. |
 
-**Look up what each environment runs, and whether the trunk has moved past it:**
+**What's on the trunk that a release doesn't have yet** (the version each environment runs is in the
+mndot-otp-v2-docker README, CamSys internal):
 
 ```sh
-# from a checkout of mndot-otp-v2-docker
-for b in main qa prod; do echo "$b: $(git show origin/$b:pom.xml | grep -oE '<otp.version>[^<]+')"; done
-# back in this repo: what's on v2/dev that prod doesn't have yet (replace with prod's version)
 git fetch --tags && git log --oneline otp-<prod-version>..origin/v2/dev
 ```
 
@@ -35,8 +32,8 @@ git fetch --tags && git log --oneline otp-<prod-version>..origin/v2/dev
 |---|---|---|
 | JDK | **Amazon Corretto 11** (the images use `amazoncorretto:11`) | `brew install --cask corretto@11`, or unpack the tarball into `~/Library/Java/JavaVirtualMachines` |
 | Maven | **3.9.x** | Maven **3.10 fails** on this pom (duplicate `maven-compiler-plugin` / `maven-surefire-plugin` declarations). Use 3.9.x. |
-| AWS CLI | v2, read access to `s3://camsys-mndot-otp-graph` | Only needed to download a graph |
-| RAM | 16 GB+ | Prod runs `-Xmx10g`; loading the MN graph uses about 6–8 GB |
+| AWS CLI | v2, read access to the graph bucket in AWS S3 | CamSys developers only; only needed to download a graph |
+| RAM | 16 GB+ | Loading a statewide graph uses about 6–8 GB; give the JVM 10 GB |
 
 Dependencies come from Maven Central and CamSys's own repository **`repo.camsys-apps.com`** (public,
 anonymous HTTPS read; declared in this pom). No credentials needed.
@@ -52,22 +49,14 @@ mvn -DskipTests package          # ~6 min the first time; produces target/otp-<v
 
 OTP needs a directory containing a built `graph.obj` plus `otp-config.json` and `router-config.json`.
 
-1. **Get a graph** (read-only, ~1.6 GB). A serialized graph only loads into the OTP code line that built
-   it, so pick the env whose OTP version matches what you built (prod is rebuilt nightly):
-   ```sh
-   ENV=v2prod                         # v2dev | v2qa | v2prod
-   mkdir -p ~/mndot-otp-data/$ENV
-   aws s3 cp --recursive s3://camsys-mndot-otp-graph/$ENV/graph/ ~/mndot-otp-data/$ENV/
-   # check: md5 -q graph.obj  ==  first field of graph.obj.md5
-   ```
-   Or build one yourself; see the mndot-otp-deployer README.
-2. **Add the runtime config** for the same environment from `mndot-otp-v2-docker`:
-   ```sh
-   ENV_BRANCH=prod                    # main | qa | prod, matching the graph
-   for f in router-config.json otp-config.json; do
-     git -C ../mndot-otp-v2-docker show origin/$ENV_BRANCH:frontend/$f > ~/mndot-otp-data/$ENV/$f
-   done
-   ```
+1. **Get a graph** (~1.6 GB). You need a `graph.obj` built by the same OTP code line you're running (it's
+   Java-serialized). CamSys developers: the nightly graphs for each environment are in AWS S3. The bucket and
+   the download command are in "Using this repo locally" in the mndot-otp-v2-docker README (CamSys internal).
+   Or build one with mndot-otp-deployer (CamSys internal). Below, `~/mndot-otp-data/$ENV` is the directory
+   holding it.
+2. **Add the runtime config** (`otp-config.json`, `router-config.json`) for the same environment next to the
+   graph. Both come from `mndot-otp-v2-docker/frontend/` (CamSys internal); the copy command is in the same
+   README section.
 3. **Start OTP** with the same JVM flags as the containers:
    ```sh
    $JAVA_HOME/bin/java -Xms2g -Xmx10g -Duser.timezone=America/Chicago -XX:+UseParallelGC \
@@ -83,7 +72,7 @@ OTP needs a directory containing a built `graph.obj` plus `otp-config.json` and 
 
 **Harmless log noise:** many `ERROR ... agency time zone differs from graph time zone` lines, and
 `ClassNotFoundException instantiating OneBusAway...`. The realtime updaters in `router-config.json` poll the
-env's `feedservice-mndot-<env>`. If that's unreachable you get updater warnings, but routing still works.
+environment's feed service. If that's unreachable you get updater warnings, but routing still works.
 
 **IntelliJ:** main class `org.opentripplanner.standalone.OTPMain`, program args `--load <graph dir>`, VM
 options as above, JDK = Corretto 11.
@@ -94,8 +83,8 @@ options as above, JDK = Corretto 11.
 |---|---|---|
 | 1 | **OpenTripPlanner** (this) | Routing API on :8080 |
 | 2 | [otp-react-redux](https://github.com/camsys/otp-react-redux) (`camsys/v1/dev`) | The MnDOT UI; points at :8080 |
-| 3 | [mobility-hub](https://github.com/camsys/mobility-hub) (optional) | Reads `/otp/routers/default/index/feeds` |
-| — | [mndot-otp-deployer](https://github.com/camsys/mndot-otp-deployer) | Builds `graph.obj` with this jar instead of downloading one |
+| 3 | [mobility-hub](https://github.com/camsys/mobility-hub) (CamSys internal, optional) | Reads `/otp/routers/default/index/feeds` |
+| — | [mndot-otp-deployer](https://github.com/camsys/mndot-otp-deployer) (CamSys internal) | Builds `graph.obj` with this jar instead of downloading one |
 
 ## Local vs the deployed environments
 
@@ -104,7 +93,7 @@ options as above, JDK = Corretto 11.
 | Code | your checkout | the pinned `otp.version` |
 | Graph | whatever you downloaded or built | rebuilt nightly by the deployer, picked up within 5 min |
 | UI | separate dev server (:9966) | bundled into the same container (`--clientFiles`), same origin |
-| Booking links | depend on `otp-config.json` `"environment"` (see the docker repo README) | same |
+| Booking links | depend on `otp-config.json` `"environment"` (see the docker repo README, CamSys internal) | same |
 
 ---
 
