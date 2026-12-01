@@ -1,3 +1,37 @@
+# CamSys / MnDOT fork: architecture notes
+
+> **Pre-existing file.** The sections from "OTP Architecture" down are **upstream OpenTripPlanner's**
+> architecture document, kept unchanged. This top section was added for the CamSys/MnDOT fork.
+> System-level architecture (deployer, UI, hub, TDS, AWS, promotion): see
+> [`mndot-otp-v2-docker/ARCHITECTURE.md`](https://github.com/camsys/mndot-otp-v2-docker/blob/main/ARCHITECTURE.md) (CamSys internal).
+
+## Where this fork differs from upstream 2.1.0
+
+Compare with `git log --oneline v2.1.0..origin/v2/dev` (several hundred commits). The MnDOT-relevant ones:
+
+| Area | What | Where |
+|---|---|---|
+| Flex / demand-response booking | Flex legs can get a `bookingUrl` with pickup/dropoff address (reverse-geocoded), time, agency and `tripId` as query params. Only legs with drop-off booking info and an agency of ZIPS, OTTER, ROLLING or ROCHESTER qualify. The base URL depends on `otp-config.json` `"environment"` (default `PROD`): `DEV` and `QA` use the TDS booking portal URL for that environment. Any other value (prod sets none) uses the drop-off contact's GTFS `booking_rules` `booking_url`. Only if that is empty does it log "No base booking URL found" and skip the leg. Which value each environment sets is in the per-branch table of the mndot-otp-v2-docker README (CamSys internal). | `api/resource/TripPlannerResponse.java`, `api/model/ApiLeg.bookingUrl`, `model/ContactInfo` |
+| Trip validation for booking | `GET /otp/routers/default/validate/{date}/{tripId}`, called by the TDS booking frontend before a booking | `api/resource/PlannerResource.java` |
+| Routing fixes | Don't return indirect trips when a direct trip exists; flex departure-time and service-day fixes (several reverted in 2024-10) | `routing/algorithm/...` |
+| Fares v2, feed-id handling, loop trips | CamSys features not specific to MnDOT | `ext/`, `model/`, `graph_builder/` |
+
+## Runtime shape in MnDOT
+
+- **Entry point:** `org.opentripplanner.standalone.OTPMain`, run as `--load <graphDir>` in prod (plus
+  `--clientFiles <ui dist> --clientPath / --disableNativeClient` to serve the React UI).
+- **Graph:** built offline by `mndot-otp-deployer` (CamSys internal) (`--build --save`), published nightly as
+  `graph.obj` to an AWS S3 bucket (one prefix per environment) and picked up by the running OTP. Bucket and
+  paths: mndot-otp-v2-docker (CamSys internal). It's a Java-serialized graph, so the loading OTP
+  must be the same code line that built it.
+- **Config:** `otp-config.json` (feature flags `FlexRouting`, `SandboxAPILegacyGraphQLApi`,
+  `flexMaxTripDurationInHours`, `environment`) and `router-config.json` (realtime updaters
+  pointing at the environment's feed service), both from `mndot-otp-v2-docker/frontend/` (CamSys internal).
+- **APIs used by MnDOT clients:** REST `/otp/routers/default/plan` (UI), `/index/feeds` (mobility-hub),
+  `/validate/...` (TDS frontend), legacy GraphQL (sandbox).
+
+---
+
 # OTP Architecture
 OTP is developed over more than 10 years, and most of the design documentation is in the code 
 as comments and JavaDoc. Over the years the complexity have increased, and the natural developer 
